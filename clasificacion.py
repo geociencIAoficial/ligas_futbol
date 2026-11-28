@@ -13,7 +13,11 @@ from __future__ import annotations
 import json
 import re
 import time
+import unicodedata
+from difflib import SequenceMatcher
 from datetime import date, datetime, timezone
+
+import requests
 
 import selecciones as S
 
@@ -161,9 +165,91 @@ def parsear_posiciones(html: str, rondas: int | None = None, prefer: str | None 
     return filas
 
 
+# Ligas con fechas en openfootball (github.com/openfootball, dominio público): liga -> (repositorio, archivo)
+OF = {"Premier League": ("england", "1-premierleague"), "La Liga": ("espana", "1-liga"),
+      "Bundesliga": ("deutschland", "1-bundesliga"), "Serie A": ("italy", "1-seriea")}
+POSTERIOR = 99999999        # partido más reciente que los datos con fecha de la fuente abierta
+MES = {m: i + 1 for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())}
+
+
+def _limpia(n: str) -> str:
+    return re.sub(r"^(?:AFC|FC|CF|SC)\s+|\s+(?:AFC|FC|CF|SC)$", "", n.strip())
+
+
+def parsear_of(texto: str, hoy: date) -> list[tuple]:
+    """Partidos jugados (hasta hoy) de un archivo de openfootball: (local, visitante, gl, gv, aaaammdd)."""
+    res, anio, ant, fecha, tope = [], None, 0, None, hoy.year * 10000 + hoy.month * 100 + hoy.day
+    for l in texto.splitlines():
+        m = re.match(r"^\s+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+([A-Z][a-z]{2})\s+(\d{1,2})(?:\s+(\d{4}))?\s*$", l)
+        if m:
+            mes = MES.get(m[1], 0)
+            if m[3]:
+                anio = int(m[3])
+            elif anio and mes < ant:
+                anio += 1
+            ant = mes
+            fecha = anio * 10000 + mes * 100 + int(m[2]) if anio else None
+            continue
+        m = re.match(r"^\s+(?:\d{1,2}:\d{2}\s+)?(.+?)\s+v\s+(.+?)\s+(\d+)-(\d+)(?:\s+\(.*\))?\s*$", l)
+        if m and fecha and fecha <= tope:
+            res.append((_limpia(m[1]), _limpia(m[2]), int(m[3]), int(m[4]), fecha))
+    return res
+
+
+def resultados_of(nombre: str, hoy: date) -> list[tuple]:
+    repo, fich = OF[nombre]
+    ini = hoy.year if hoy.month >= 7 else hoy.year - 1
+    url = f"https://raw.githubusercontent.com/openfootball/{repo}/master/{ini}-{str(ini + 1)[2:]}/{fich}.txt"
+    try:
+        r = requests.get(url, headers={"User-Agent": "SeleccionesDB/0.3"}, timeout=60)
+        r.raise_for_status()
+    except Exception:
+        return []
+    return parsear_of(r.text, hoy)
+
+
+def _n(x: str) -> str:
+    x = unicodedata.normalize("NFKD", x).encode("ascii", "ignore").decode().lower()
+    x = re.sub(r"[^a-z ]", " ", x)
+    return " ".join(w for w in x.split() if w not in {"fc", "cf", "afc", "sc", "ac", "as", "ssc", "us", "rc", "rcd", "ud",
+                                                       "cd", "ca", "calcio", "club", "de", "fsv", "tsg", "vfb", "vfl", "sv", "fk"})
+
+
+def mapear(of: set, wiki: set) -> dict:
+    """Empareja nombres de equipos de dos fuentes (uno a uno, por semejanza)."""
+    pares = sorted(((SequenceMatcher(None, _n(a), _n(b)).ratio(), a, b) for a in of for b in wiki), reverse=True)
+    m, ua, ub = {}, set(), set()
+    for r, a, b in pares:
+        if r < 0.5:
+            break
+        if a not in ua and b not in ub:
+            m[a], ua, ub = b, ua | {a}, ub | {b}
+    return m
+
+
+def con_fechas(rw: list, rf: list) -> list:
+    """Resultados de Wikipedia (rw) con la fecha de openfootball (rf) cuando se puede emparejar el partido."""
+    if not rf:
+        return [r + (0,) for r in rw]
+    if not rw:
+        return rf
+    nf = {x for r in rf for x in r[:2]}
+    mp = mapear(nf, {x for r in rw for x in r[:2]})
+    if len(mp) < 0.7 * len(nf):
+        return [r + (0,) for r in rw]
+    fechas = {(mp.get(l), mp.get(v)): f for l, v, _, _, f in rf}
+    return [r + (fechas.get((r[0], r[1]), POSTERIOR),) for r in rw]
+
+
+def res_tabla(con):
+    con.execute(RES_SQL)
+    if "fecha" not in [c[1] for c in con.execute("PRAGMA table_info(resultado_liga)")]:
+        con.execute("ALTER TABLE resultado_liga ADD COLUMN fecha INTEGER DEFAULT 0")
+
+
 SCORE = re.compile(r"^\s*(\d+)\s*[–\-−:]\s*(\d+)")
 RES_SQL = ("CREATE TABLE IF NOT EXISTS resultado_liga "
-           "(liga TEXT, local TEXT, visitante TEXT, gl INTEGER, gv INTEGER)")
+           "(liga TEXT, local TEXT, visitante TEXT, gl INTEGER, gv INTEGER, fecha INTEGER DEFAULT 0)")
 
 
 def parsear_resultados(html: str, ultima: bool = False) -> list[tuple]:
@@ -260,7 +346,7 @@ def cmd_tablas(args):
     sin = []
     with S.conectar() as con:
         con.execute(TABLA_SQL)
-        con.execute(RES_SQL)
+        res_tabla(con)
         for nombre, pais, conf, tipo, pats in LIGAS:
             if pedidas and S.norm(nombre) not in pedidas:
                 continue
@@ -286,9 +372,11 @@ def cmd_tablas(args):
                                         [(nombre, pagina, f["equipo"], f["wiki"], f["pj"], f["g"], f["e"],
                                           f["p"], f["gf"], f["gc"], f["pts"], S.ahora()) for f in filas])
                         con.execute("DELETE FROM resultado_liga WHERE liga=?", (nombre,))
-                        rs = [] if pagina.startswith("es:") else parsear_resultados(html, nombre in LIGAS_RONDAS)
-                        con.executemany("INSERT INTO resultado_liga VALUES (?,?,?,?,?)", [(nombre,) + r for r in rs])
-                        print(f"  {nombre}: {len(filas)} equipos, {len(rs)} resultados ({pagina})")
+                        rw = [] if pagina.startswith("es:") else parsear_resultados(html, nombre in LIGAS_RONDAS)
+                        rf = resultados_of(nombre, hoy) if nombre in OF else []
+                        rs = con_fechas(rw, rf)              # fecha de la fuente abierta cuando se puede emparejar
+                        con.executemany("INSERT INTO resultado_liga VALUES (?,?,?,?,?,?)", [(nombre,) + r for r in rs])
+                        print(f"  {nombre}: {len(filas)} equipos, {len(rs)} resultados{' (con fechas)' if rf and any(r[4] for r in rs) else ''} ({pagina})")
                         break
                     motivos.append(f"{pagina}: existe pero no se reconoció la tabla de posiciones")
                 if not cola and not buscado:      # último recurso: buscar el título en Wikipedia
@@ -355,8 +443,8 @@ def _hist():
 
 def _res():
     with S.conectar() as con:
-        con.execute(RES_SQL)
-        return [list(r) for r in con.execute("SELECT liga, local, visitante, gl, gv FROM resultado_liga")]
+        res_tabla(con)
+        return [list(r) for r in con.execute("SELECT liga, local, visitante, gl, gv, fecha FROM resultado_liga")]
 
 
 def _datos():
@@ -494,8 +582,8 @@ td.e1,th.e1{position:sticky;left:0;background:var(--panel);z-index:1}td.e1{box-s
 <small>En ligas de año calendario, la temporada 2025/26 es el año 2025.</small></div>
 <div id="v2" class="hide"><div class="card"><div class="row" style="margin:0"><label>Liga <select id="rl"></select></label>
 <label>Equipo <input id="rq" placeholder="Buscar"></label><small id="rs"></small></div></div>
-<div class="card tw"><table><thead><tr><th class="t">Local</th><th style="text-align:center">Marcador</th><th class="t">Visitante</th></tr></thead><tbody id="rb"></tbody></table></div>
-<small>Cuadro de resultados de Wikipedia: no incluye fechas. Solo las ligas cuyo artículo trae ese cuadro.</small></div>
+<div class="card tw"><table><thead><tr><th class="t" id="rfh" style="cursor:pointer">Fecha</th><th class="t">Local</th><th style="text-align:center">Marcador</th><th class="t">Visitante</th></tr></thead><tbody id="rb"></tbody></table></div>
+<small>Con fecha: Premier League, La Liga, Bundesliga y Serie A (openfootball, dominio público; si esa fuente va atrasada, los partidos más recientes salen como «después de» su última fecha). Las demás usan el cuadro de resultados de Wikipedia, que no trae fechas, y solo están las ligas cuyo artículo lo incluye.</small></div>
 __SEL_HTML__
 </main>
 <script>
@@ -543,14 +631,17 @@ function pintar(){
  $('vac').classList.toggle('hide',f.length>0);
 }
 function todo(){ctl();pintar()}
+let rdir=-1;const fch=n=>{const s=String(n);return s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6)};
 function pintarRes(){const q=$('rq').value.trim().toLowerCase();
- const f=RES.filter(r=>r[0]===rl&&(!q||r[1].toLowerCase().includes(q)||r[2].toLowerCase().includes(q)));
+ const f=RES.filter(r=>r[0]===rl&&(!q||r[1].toLowerCase().includes(q)||r[2].toLowerCase().includes(q))),cf=f.some(r=>r[5]),ld=Math.max(0,...f.filter(r=>r[5]&&r[5]<99999999).map(r=>r[5]));if(cf)f.sort((a,b)=>(a[5]-b[5])*rdir);
+ $('rfh').textContent='Fecha'+(cf?(rdir<0?' ▼':' ▲'):'');
  const g=f.reduce((a,r)=>a+r[3]+r[4],0);
- $('rs').textContent=f.length?`${f.length} partidos, ${(g/f.length).toFixed(2)} goles por partido`:'Sin resultados para esta liga.';
- $('rb').innerHTML=f.map(r=>`<tr><td class="t">${r[1]}</td><td class="m">${r[3]} - ${r[4]}</td><td class="t">${r[2]}</td></tr>`).join('')}
+ $('rs').textContent=f.length?`${f.length} partidos, ${(g/f.length).toFixed(2)} goles por partido${cf?'':' (esta liga no trae fechas en su fuente)'}`:'Sin resultados para esta liga.';
+ $('rb').innerHTML=f.map(r=>`<tr><td class="t l">${r[5]===99999999?'después de '+fch(ld):r[5]?fch(r[5]):'—'}</td><td class="t">${r[1]}</td><td class="m">${r[3]} - ${r[4]}</td><td class="t">${r[2]}</td></tr>`).join('')}
 document.addEventListener('click',e=>{const t=e.target;
  if(t.dataset.t){const v=t.dataset.t;['1','2','3'].forEach(i=>{const e=$('v'+i);if(e)e.classList.toggle('hide',v!==i)});if(v==='3'&&window.selInit)selInit();
   document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-pressed',b===t))}
+ else if(t.id==='rfh'){rdir=-rdir;pintarRes()}
  else if(t.dataset.m){S.modo=t.dataset.m;todo()}
  else if(t.dataset.s){const k=t.dataset.s;S.dir=S.sort===k?-S.dir:(k==='eq'||k==='liga'?1:-1);S.sort=k;pintar()}
  else if(t.dataset.rl){S.cl.delete(t.dataset.rl);todo()}
