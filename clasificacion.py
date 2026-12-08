@@ -26,6 +26,9 @@ import selecciones as S
 # Con prefijo es: la página es de Wikipedia en español. Varios patrones se separan con ;
 LIGAS_TXT = """
 Premier League|Inglaterra|UEFA|A|{t} Premier League
+Championship (Inglaterra)|Inglaterra|UEFA|A|{t} EFL Championship;{t} Football League Championship
+League One (Inglaterra)|Inglaterra|UEFA|A|{t} EFL League One;{t} Football League One
+League Two (Inglaterra)|Inglaterra|UEFA|A|{t} EFL League Two;{t} Football League Two
 La Liga|España|UEFA|A|{t} La Liga
 Serie A|Italia|UEFA|A|{t} Serie A
 Bundesliga|Alemania|UEFA|A|{t} Bundesliga
@@ -78,8 +81,22 @@ UAE Pro League|Emiratos Árabes|AFC|A|es:UAE Pro League {th};{t} UAE Pro League
 Qatar Stars League|Catar|AFC|A|es:Liga de fútbol de Catar {th};{t} Qatar Stars League
 A-League Men|Australia|AFC|A|{t} A-League Men
 """
+# Competiciones continentales de clubes: país «Continental» (se separan de las ligas en la clasificación mundial)
+LIGAS_TXT += """
+UEFA Champions League|Continental|UEFA|A|{t} UEFA Champions League
+UEFA Europa League|Continental|UEFA|A|{t} UEFA Europa League
+UEFA Conference League|Continental|UEFA|A|{t} UEFA Conference League
+Copa Libertadores|Continental|CONMEBOL|C|{t} Copa Libertadores
+Copa Sudamericana|Continental|CONMEBOL|C|{t} Copa Sudamericana
+CONCACAF Champions Cup|Continental|CONCACAF|C|{t} CONCACAF Champions Cup;{t} CONCACAF Champions League
+AFC Champions League Elite|Continental|AFC|A|{t} AFC Champions League Elite
+AFC Champions League Two|Continental|AFC|A|{t} AFC Champions League Two
+CAF Champions League|Continental|CAF|A|{t} CAF Champions League
+CAF Confederation Cup|Continental|CAF|A|{t} CAF Confederation Cup
+OFC Champions League|Continental|OFC|C|{t} OFC Champions League
+"""
 LIGAS = [(l[0], l[1], l[2], l[3], l[4].split(";"))
-         for l in (x.split("|") for x in LIGAS_TXT.strip().splitlines())]
+         for l in (x.split("|") for x in LIGAS_TXT.strip().splitlines() if x.strip())]
 
 TABLA_SQL = """CREATE TABLE IF NOT EXISTS tabla_liga (
     liga TEXT NOT NULL, temporada TEXT, equipo TEXT NOT NULL, wiki_titulo TEXT,
@@ -166,7 +183,7 @@ def parsear_posiciones(html: str, rondas: int | None = None, prefer: str | None 
 
 
 # Ligas con fechas en openfootball (github.com/openfootball, dominio público): liga -> (repositorio, archivo)
-OF = {"Premier League": ("england", "1-premierleague"), "La Liga": ("espana", "1-liga"),
+OF = {"Premier League": ("england", "1-premierleague"), "Championship (Inglaterra)": ("england", "2-championship"), "La Liga": ("espana", "1-liga"),
       "Bundesliga": ("deutschland", "1-bundesliga"), "Serie A": ("italy", "1-seriea")}
 POSTERIOR = 99999999        # partido más reciente que los datos con fecha de la fuente abierta
 MES = {m: i + 1 for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())}
@@ -583,7 +600,7 @@ td.e1,th.e1{position:sticky;left:0;background:var(--panel);z-index:1}td.e1{box-s
 <div id="v2" class="hide"><div class="card"><div class="row" style="margin:0"><label>Liga <select id="rl"></select></label>
 <label>Equipo <input id="rq" placeholder="Buscar"></label><small id="rs"></small></div></div>
 <div class="card tw"><table><thead><tr><th class="t" id="rfh" style="cursor:pointer">Fecha</th><th class="t">Local</th><th style="text-align:center">Marcador</th><th class="t">Visitante</th></tr></thead><tbody id="rb"></tbody></table></div>
-<small>Con fecha: Premier League, La Liga, Bundesliga y Serie A (openfootball, dominio público; si esa fuente va atrasada, los partidos más recientes salen como «después de» su última fecha). Las demás usan el cuadro de resultados de Wikipedia, que no trae fechas, y solo están las ligas cuyo artículo lo incluye.</small></div>
+<small>Con fecha: Premier League, Championship de Inglaterra, La Liga, Bundesliga y Serie A (openfootball, dominio público; si esa fuente va atrasada, los partidos más recientes salen como «después de» su última fecha). Las demás usan el cuadro de resultados de Wikipedia, que no trae fechas, y solo están las ligas cuyo artículo lo incluye.</small></div>
 __SEL_HTML__
 </main>
 <script>
@@ -591,17 +608,18 @@ const mk=r=>({k:r[1]+'|'+r[0],eq:r[0],liga:r[1],pais:r[2],conf:r[3],pj:r[4],g:r[
 const LM=__LM__,ACT=__DATOS__.map(mk),HD={},RES=__RES__;
 __HIST__.forEach(r=>{const m=LM[r[0]]||['',''];(HD[r[1]]=HD[r[1]]||[]).push(mk([r[2],r[0],m[0],m[1],r[3],r[4],r[5],r[6],r[7],r[8],r[9]]))});
 const ANOS=Object.keys(HD).map(Number).sort((a,b)=>b-a),etq=a=>a+'/'+String(a+1).slice(2);
-const LIGAS=Object.keys(LM).sort(),CONFS=[...new Set(Object.values(LM).map(v=>v[1]).filter(Boolean))].sort();
+const CONT=new Set(Object.keys(LM).filter(k=>LM[k][0]==='Continental')),LIGAS=Object.keys(LM).filter(k=>!CONT.has(k)).sort(),LCON=[...CONT].sort(),CONFS=[...new Set(Object.values(LM).map(v=>v[1]).filter(Boolean))].sort();
 const dat=()=>S.temp==='a'?ACT:(HD[S.temp]||[]);
 const RL=[...new Set(RES.map(r=>r[0]))].sort();let rl=RL[0];
 const COLS=[['n','#'],['eq','Equipo'],['liga','Liga'],['pj','PJ'],['g','G'],['e','E'],['p','P'],['gf','GF'],['gc','GC'],['dg','DG'],['pts','Pts'],['rend','Rendimiento']];
-const S={modo:'mundo',conf:CONFS[0],liga:LIGAS[0],cl:new Set(),ce:new Set(),ligaEq:LIGAS[0],sort:'rend',dir:-1,temp:'a'};
+const S={modo:'mundo',conf:CONFS[0],liga:LIGAS[0],cl:new Set(),ce:new Set(),ligaEq:LIGAS[0],sort:'rend',dir:-1,temp:'a',cont:LCON[0]};
 const $=i=>document.getElementById(i),opt=(a,v)=>a.map(x=>`<option${x===v?' selected':''}>${x}</option>`).join('');
-const MODOS={mundo:'Mundo',conf:'Confederación',pais:'País / liga',custom:'Personalizado'};
+const MODOS={mundo:'Mundo',conf:'Confederación',pais:'País / liga',custom:'Personalizado'};if(LCON.length)MODOS.cont='Continentales';
 function ctl(){
  $('modos').innerHTML=Object.entries(MODOS).map(([k,v])=>`<button aria-pressed="${S.modo===k}" data-m="${k}">${v}</button>`).join('');
  let h='';
  if(S.modo==='conf')h=`<label>Confederación <select id="sc">${opt(CONFS,S.conf)}</select></label>`;
+ if(S.modo==='cont')h=`<label>Competición <select id="sk">${opt(LCON,S.cont)}</select></label><small>Tabla de la fase de liga o de grupos (hasta ahí llega la fuente).</small>`;
  if(S.modo==='pais')h=`<label>Liga <select id="sl">${opt(LIGAS,S.liga)}</select></label>`;
  if(S.modo==='custom'){
   const ch=[...S.cl].map(l=>`<span class="chip">${l} (completa)<button data-rl="${l}" title="Quitar">×</button></span>`).concat(
@@ -615,11 +633,11 @@ function ctl(){
  $('ctl').innerHTML=h;
 }
 function filas(){
- let r=dat();
+ let r=dat().filter(d=>S.modo==='cont'?d.liga===S.cont:!CONT.has(d.liga));
  if(S.modo==='conf')r=r.filter(d=>d.conf===S.conf);
  if(S.modo==='pais')r=r.filter(d=>d.liga===S.liga);
  if(S.modo==='custom')r=r.filter(d=>S.cl.has(d.liga)||S.ce.has(d.k));
- const q=$('q').value.trim().toLowerCase(),m=+$('min').value||1;
+ const q=$('q').value.trim().toLowerCase(),m=S.modo==='cont'?1:(+$('min').value||1);
  return r.filter(d=>d.pj>=m&&(!q||d.eq.toLowerCase().includes(q)));
 }
 function pintar(){
@@ -649,7 +667,7 @@ document.addEventListener('click',e=>{const t=e.target;
  else if(t.id==='al'){S.cl.add(S.ligaEq);todo()}
  else if(t.id==='ae'){document.querySelectorAll('.pick input:checked').forEach(c=>S.ce.add(c.value));todo()}});
 document.addEventListener('change',e=>{const t=e.target;
- if(t.id==='sc'){S.conf=t.value;pintar()}else if(t.id==='sl'){S.liga=t.value;pintar()}else if(t.id==='se'){S.ligaEq=t.value;ctl()}
+ if(t.id==='sc'){S.conf=t.value;pintar()}else if(t.id==='sl'){S.liga=t.value;pintar()}else if(t.id==='sk'){S.cont=t.value;pintar()}else if(t.id==='se'){S.ligaEq=t.value;ctl()}
  else if(t.id==='min')pintar();else if(t.id==='tp'){S.temp=t.value;todo()}else if(t.id==='rl'){rl=t.value;pintarRes()}});
 $('q').addEventListener('input',pintar);$('rq').addEventListener('input',pintarRes);
 $('tp').innerHTML='<option value="a">__TEMP__ (actual)</option>'+ANOS.map(a=>`<option value="${a}">${etq(a)}</option>`).join('');
