@@ -10,6 +10,7 @@ on:
       - "selecciones.py"
       - "datos_manuales.csv"
       - "nacionales.py"
+      - "clubes.py"
 
 permissions:
   contents: write
@@ -41,6 +42,9 @@ jobs:
       - name: Selecciones nacionales
         continue-on-error: true
         run: python selecciones.py nacionales
+      - name: Clubes (cara a cara)
+        continue-on-error: true
+        run: python selecciones.py clubes
       - name: Generar la app
         run: python selecciones.py web
       - name: Publicar cambios
