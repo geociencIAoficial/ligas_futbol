@@ -195,3 +195,15 @@ La Championship, la League One y la League Two (Inglaterra) se buscan en Wikiped
 El modo Continentales de la clasificación muestra la tabla de la fase de liga o de grupos de la UEFA Champions League, Europa League y Conference League, la Copa Libertadores y la Sudamericana, la CONCACAF Champions Cup, la AFC Champions League Elite y Two, la CAF Champions League y Confederation Cup y la OFC Champions League. Se leen del artículo de la temporada en Wikipedia («{temporada} UEFA Champions League», «2026 Copa Libertadores», etc.) con la misma lectura de tablas que las ligas, y tienen histórico de 5 temporadas. En las ediciones con grupos todos los equipos van en una sola tabla, sin separar el grupo. Quedan fuera de Mundo, Confederación y País / liga a propósito: un club como el Real Madrid ya aparece con su liga, y sumarle la Champions duplicaría sus partidos en el ranking mundial. En este modo el mínimo de partidos no se aplica.
 
 Solo se llega hasta la fase de liga o de grupos. Las rondas eliminatorias no tienen tabla de posiciones, así que la CONCACAF Champions Cup (que es solo de eliminatorias) saldrá «sin tabla» salvo que su artículo traiga una. Tampoco hay resultados con fecha de estas competiciones.
+
+### Clubes H2H
+
+La pestaña Clubes H2H compara dos clubes cualesquiera de la lista (se escribe el nombre y se elige) y muestra el historial de partidos entre ellos: récord, goles, los últimos cinco resultados y la lista completa con fecha ordenable y filtro de competición.
+
+```bash
+python selecciones.py clubes      # crea docs/clubes/ con un JSON por club e indice.json
+```
+
+Los partidos salen de openfootball (dominio público): Premier League, Championship, La Liga, Bundesliga, Serie A y Champions League desde 2015-16 (11 temporadas). Para las demás ligas se usan los resultados de la temporada actual que `tablas` guarda en la base (cuadro de Wikipedia, sin fecha), así que ahí solo hay cruces entre clubes de la misma liga. Dos clubes de ligas distintas solo tienen partidos si se enfrentaron en la Champions League. Un mismo club aparece escrito de varias formas en las fuentes («Real Madrid CF», «Real Madrid C.F.»); `clubes.py` los unifica por país y semejanza de nombre. Si ves un club duplicado, avísame con los nombres. La Champions League 2026-27 aún no está en openfootball.
+
+`parsear_of` entiende los dos formatos de openfootball («Local v Visitante 2-1» y «Local  2-1  Visitante») y saca el año de cada fecha del inicio de la temporada, porque las fases de grupos reinician las fechas. Con ese arreglo la Bundesliga de Austria también tiene fechas en la pestaña Resultados.

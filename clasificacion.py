@@ -184,7 +184,8 @@ def parsear_posiciones(html: str, rondas: int | None = None, prefer: str | None 
 
 # Ligas con fechas en openfootball (github.com/openfootball, dominio público): liga -> (repositorio, archivo)
 OF = {"Premier League": ("england", "1-premierleague"), "Championship (Inglaterra)": ("england", "2-championship"), "La Liga": ("espana", "1-liga"),
-      "Bundesliga": ("deutschland", "1-bundesliga"), "Serie A": ("italy", "1-seriea")}
+      "Bundesliga": ("deutschland", "1-bundesliga"), "Serie A": ("italy", "1-seriea"),
+      "Austrian Bundesliga": ("austria", "1-bundesliga")}
 POSTERIOR = 99999999        # partido más reciente que los datos con fecha de la fuente abierta
 MES = {m: i + 1 for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())}
 
@@ -194,22 +195,38 @@ def _limpia(n: str) -> str:
 
 
 def parsear_of(texto: str, hoy: date) -> list[tuple]:
-    """Partidos jugados (hasta hoy) de un archivo de openfootball: (local, visitante, gl, gv, aaaammdd)."""
-    res, anio, ant, fecha, tope = [], None, 0, None, hoy.year * 10000 + hoy.month * 100 + hoy.day
+    """Partidos jugados (hasta hoy) de un archivo de openfootball: (local, visitante, gl, gv, aaaammdd).
+
+    Entiende los dos formatos del repositorio: «Local v Visitante 2-1 (1-0)» y «Local  2-1 (1-0)  Visitante»."""
+    res, anio, ant, fecha, tope, ini = [], None, 0, None, hoy.year * 10000 + hoy.month * 100 + hoy.day, None
     for l in texto.splitlines():
-        m = re.match(r"^\s+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+([A-Z][a-z]{2})\s+(\d{1,2})(?:\s+(\d{4}))?\s*$", l)
+        if l.startswith("# Date"):                       # el año de la primera fecha, por si las líneas no lo traen
+            m = re.search(r"([A-Z][a-z]{2})\s+\d{1,2}\s+(\d{4})", l)
+            if m:
+                anio, ant = int(m[2]), MES.get(m[1], 0)
+                ini = (anio, ant)                        # inicio de la temporada
+            continue
+        m = re.match(r"^\s*(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+([A-Z][a-z]{2})\s+(\d{1,2})(?:\s+(\d{4}))?\s*$", l)
         if m:
             mes = MES.get(m[1], 0)
             if m[3]:
                 anio = int(m[3])
+            elif ini:                                  # las fases reinician las fechas: el año sale del inicio
+                anio = ini[0] if mes >= ini[1] else ini[0] + 1
             elif anio and mes < ant:
                 anio += 1
             ant = mes
             fecha = anio * 10000 + mes * 100 + int(m[2]) if anio else None
             continue
-        m = re.match(r"^\s+(?:\d{1,2}:\d{2}\s+)?(.+?)\s+v\s+(.+?)\s+(\d+)-(\d+)(?:\s+\(.*\))?\s*$", l)
-        if m and fecha and fecha <= tope:
+        if not fecha or fecha > tope or l.lstrip().startswith("("):
+            continue
+        m = re.match(r"^\s+(?:\d{1,2}:\d{2}\s+)?(.+?)\s+v\s+(.+?)\s+(\d+)-(\d+)(?:\s.*)?$", l)
+        if m:
             res.append((_limpia(m[1]), _limpia(m[2]), int(m[3]), int(m[4]), fecha))
+            continue
+        m = re.match(r"^\s+(?:\d{1,2}:\d{2}\s+)?(.+?)\s{2,}(\d+)-(\d+)(?:\s+\([^)]*\))?(?:\s+[a-z.]+)?\s{2,}(.+?)\s*$", l)
+        if m:
+            res.append((_limpia(m[1]), _limpia(m[4]), int(m[2]), int(m[3]), fecha))
     return res
 
 
@@ -228,8 +245,8 @@ def resultados_of(nombre: str, hoy: date) -> list[tuple]:
 def _n(x: str) -> str:
     x = unicodedata.normalize("NFKD", x).encode("ascii", "ignore").decode().lower()
     x = re.sub(r"[^a-z ]", " ", x)
-    return " ".join(w for w in x.split() if w not in {"fc", "cf", "afc", "sc", "ac", "as", "ssc", "us", "rc", "rcd", "ud",
-                                                       "cd", "ca", "calcio", "club", "de", "fsv", "tsg", "vfb", "vfl", "sv", "fk"})
+    return " ".join(w for w in x.split() if len(w) > 1 and w not in {"fc", "cf", "afc", "sc", "ac", "as", "ssc", "us", "rc", "rcd", "ud",
+                                                       "cd", "ca", "calcio", "club", "de", "fsv", "tsg", "vfb", "vfl", "sv", "fk", "acf", "uc", "bc", "sd", "sl", "bsc", "sk", "cfc"})
 
 
 def mapear(of: set, wiki: set) -> dict:
@@ -489,8 +506,10 @@ def _html(datos, fecha, pwa=False):
         return json.dumps(x, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     h = (PLANTILLA.replace("__DATOS__", j(datos)).replace("__HIST__", j(hist)).replace("__RES__", j(res))
          .replace("__LM__", j(lm)).replace("__FECHA__", fecha).replace("__TEMP__", f"{ini}/{str(ini + 1)[2:]}"))
+    import clubes as K
     import nacionales as N
     h = h.replace("__SEL_BTN__", N.UI_BTN).replace("__SEL_HTML__", N.UI_HTML).replace("__SEL_JS__", N.UI_JS)
+    h = h.replace("__CLB_BTN__", K.UI_BTN).replace("__CLB_HTML__", K.UI_HTML).replace("__CLB_JS__", K.UI_JS)
     return h.replace("__PWA_HEAD__", PWA_HEAD if pwa else "").replace("__PWA_JS__", PWA_JS if pwa else "")
 
 
@@ -588,7 +607,7 @@ td.e1,th.e1{position:sticky;left:0;background:var(--panel);z-index:1}td.e1{box-s
 <header><h1>Clasificación mundial de clubes</h1>
 <p>Partidos de liga de la temporada en curso. Datos de Wikipedia al __FECHA__.</p></header>
 <main>
-<nav class="seg" id="tabs"><button data-t="1" aria-pressed="true">Clasificación</button><button data-t="2" aria-pressed="false" id="t2">Resultados __TEMP__</button>__SEL_BTN__</nav>
+<nav class="seg" id="tabs"><button data-t="1" aria-pressed="true">Clasificación</button><button data-t="2" aria-pressed="false" id="t2">Resultados __TEMP__</button>__SEL_BTN____CLB_BTN__</nav>
 <div id="v1">
 <div class="card"><div class="seg" id="modos"></div><div class="row" id="ctl"></div>
 <div class="row"><label>Temporada <select id="tp"></select></label>
@@ -602,6 +621,7 @@ td.e1,th.e1{position:sticky;left:0;background:var(--panel);z-index:1}td.e1{box-s
 <div class="card tw"><table><thead><tr><th class="t" id="rfh" style="cursor:pointer">Fecha</th><th class="t">Local</th><th style="text-align:center">Marcador</th><th class="t">Visitante</th></tr></thead><tbody id="rb"></tbody></table></div>
 <small>Con fecha: Premier League, Championship de Inglaterra, La Liga, Bundesliga y Serie A (openfootball, dominio público; si esa fuente va atrasada, los partidos más recientes salen como «después de» su última fecha). Las demás usan el cuadro de resultados de Wikipedia, que no trae fechas, y solo están las ligas cuyo artículo lo incluye.</small></div>
 __SEL_HTML__
+__CLB_HTML__
 </main>
 <script>
 const mk=r=>({k:r[1]+'|'+r[0],eq:r[0],liga:r[1],pais:r[2],conf:r[3],pj:r[4],g:r[5],e:r[6],p:r[7],gf:r[8],gc:r[9],dg:r[8]-r[9],pts:r[10],rend:r[4]?r[10]/(r[4]*3):0});
@@ -657,7 +677,7 @@ function pintarRes(){const q=$('rq').value.trim().toLowerCase();
  $('rs').textContent=f.length?`${f.length} partidos, ${(g/f.length).toFixed(2)} goles por partido${cf?'':' (esta liga no trae fechas en su fuente)'}`:'Sin resultados para esta liga.';
  $('rb').innerHTML=f.map(r=>`<tr><td class="t l">${r[5]===99999999?'después de '+fch(ld):r[5]?fch(r[5]):'—'}</td><td class="t">${r[1]}</td><td class="m">${r[3]} - ${r[4]}</td><td class="t">${r[2]}</td></tr>`).join('')}
 document.addEventListener('click',e=>{const t=e.target;
- if(t.dataset.t){const v=t.dataset.t;['1','2','3'].forEach(i=>{const e=$('v'+i);if(e)e.classList.toggle('hide',v!==i)});if(v==='3'&&window.selInit)selInit();
+ if(t.dataset.t){const v=t.dataset.t;['1','2','3','4'].forEach(i=>{const e=$('v'+i);if(e)e.classList.toggle('hide',v!==i)});if(v==='3'&&window.selInit)selInit();if(v==='4'&&window.clbInit)clbInit();
   document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-pressed',b===t))}
  else if(t.id==='rfh'){rdir=-rdir;pintarRes()}
  else if(t.dataset.m){S.modo=t.dataset.m;todo()}
@@ -675,5 +695,6 @@ $('rl').innerHTML=opt(RL,rl);if(!RES.length)$('t2').classList.add('hide');
 todo();pintarRes();
 </script>
 __SEL_JS__
+__CLB_JS__
 __PWA_JS__</body></html>
 """

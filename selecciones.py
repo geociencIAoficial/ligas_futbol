@@ -1748,6 +1748,9 @@ def main():
     p = sub.add_parser("nacionales", help="datos de selecciones nacionales para la app (docs/sel/)")
     p.set_defaults(f=lambda a: __import__("nacionales").cmd_nacionales(a))
 
+    p = sub.add_parser("clubes", help="cara a cara de clubes (docs/clubes/)")
+    p.set_defaults(f=lambda a: __import__("clubes").cmd_clubes(a))
+
     p = sub.add_parser("web", help="genera la carpeta docs/ (app instalable para GitHub Pages)")
     p.set_defaults(f=lambda a: __import__("clasificacion").cmd_web(a))
 

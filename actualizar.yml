@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: "0 */6 * * *"     # cada 6 horas
   workflow_dispatch:           # también se puede lanzar a mano desde la pestaña Actions
+  push:                        # y se lanza solo al subir cambios al código o al CSV
+    paths:
+      - "clasificacion.py"
+      - "selecciones.py"
+      - "datos_manuales.csv"
+      - "nacionales.py"
+      - "clubes.py"
 
 permissions:
   contents: write
@@ -15,23 +22,36 @@ concurrency:
 jobs:
   actualizar:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install requests beautifulsoup4 lxml
-      - name: Bajar tablas y generar la app
+      - name: Bajar tablas
         env:
           WIKI_CONTACTO: ${{ secrets.WIKI_CONTACTO }}
         run: |
           python selecciones.py tablas
-          python selecciones.py web
+      - name: Histórico (solo baja lo que falta)
+        continue-on-error: true
+        env:
+          WIKI_CONTACTO: ${{ secrets.WIKI_CONTACTO }}
+        run: python selecciones.py historico
+      - name: Selecciones nacionales
+        continue-on-error: true
+        run: python selecciones.py nacionales
+      - name: Clubes (cara a cara)
+        continue-on-error: true
+        run: python selecciones.py clubes
+      - name: Generar la app
+        run: python selecciones.py web
       - name: Publicar cambios
         run: |
           git config user.name "github-actions"
           git config user.email "actions@users.noreply.github.com"
-          git add docs
+          git add docs datos_historicos.json
           if ! git diff --cached --quiet; then
             git commit -m "Actualiza clasificación"
             git pull --rebase -X theirs origin main
